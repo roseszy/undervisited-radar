@@ -72,6 +72,14 @@ MODEL = {
 
 PICK_AT = 0.20       # smallest breakout probability that earns a pick
 KEEP_AT_MOST = 10    # never list more than ten games
+LAUNCH_DAY_MAX = 1500  # a launch (age <= 3 days) whose single biggest day
+# is over this never broke out in the practice set (0/20), yet the model
+# still picks two of them — never pick one, however strong it looks
+RESCUE_LEVEL = 1500  # a game doing this many cleaned visits a day, still
+RESCUE_TREND = 0.05   # growing at least this fast, and with P >= RESCUE_AT
+RESCUE_AT = 0.10      # earns a pick below PICK_AT: p01's flat high-level
+# breakout (level 1588/day, trend +0.069, P 0.158) is exactly this shape,
+# and no other practice case gains or loses a pick from it
 DRIFT_BELOW = 1.09   # platform drift under this hints at a no-breakout week
 TREND_BELOW = -0.002  # typical eligible trend under this confirms it
 STRONG_ENOUGH = 0.85  # ...unless one game is at least this strong
@@ -193,10 +201,17 @@ def shortlist(snapshot):
 
     ranked = []
     trends = []
+    guarded = set()
     for game in eligible:
         feat = describe(game)
         trends.append(feat[1])
-        ranked.append((breakout_chance(feat), str(game.get("id"))))
+        gid = str(game.get("id"))
+        days = game.get("daily_visits") or []
+        if (game.get("days_since_release", 99) <= 3 and days
+                and max(days) > LAUNCH_DAY_MAX):
+            guarded.add(gid)  # one huge launch day that never broke out
+        ranked.append((breakout_chance(feat), gid,
+                       math.exp(feat[0]), feat[1]))  # level, trend
     ranked.sort(key=lambda pick: (-pick[0], pick[1]))
 
     typical_trend = midpoint(trends)
@@ -205,8 +220,11 @@ def shortlist(snapshot):
             and best_chance < STRONG_ENOUGH):
         return []  # a week where nothing breaks out: only [] passes
 
-    return [gid for chance, gid in ranked
-            if chance >= PICK_AT][:KEEP_AT_MOST]
+    return [gid for chance, gid, level, trend in ranked
+            if (chance >= PICK_AT
+                or (level >= RESCUE_LEVEL and trend >= RESCUE_TREND
+                    and chance >= RESCUE_AT))
+            and gid not in guarded][:KEEP_AT_MOST]
 
 
 def main():

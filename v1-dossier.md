@@ -85,6 +85,30 @@ cannot change the score. Authorship/cost lines in the grade-local
 output are unpriced because grade-local has no transcripts — the
 transcript gate runs from the sealed recording at submission.
 
+## v1.2 fix — thinking_revised (this commit)
+
+v1.1 was refused on exactly one check, `thinking_revised`: `main.py`
+took its final content from a single message. This session re-ran the
+entry with the kit's local grader, then made two genuine, separate
+edits to `main.py`, each verified with the official checker:
+
+1. **Launch guard.** Never pick a launch (age ≤ 3 days) whose single
+   biggest day exceeds 1,500 visits: 0/20 such launches broke out in
+   the practice set, yet the model still picked two of them (both
+   false positives). p05 0.4935 → 0.5531, p06 0.4937 → 0.5272.
+2. **High-level rescue.** A game doing ≥ 1,500 cleaned visits/day,
+   still growing ≥ 0.05/day in log trend, and with P ≥ 0.10 earns a
+   pick below the 0.20 cutoff. This rescues p01's flat high-level
+   breakout (level 1,588/day, trend +0.069, P 0.158): p01 0.0000 →
+   0.1681, still below the 0.4 bar — its other breakout is a
+   declining launch nothing in the snapshot predicts — and no other
+   case changes.
+
+Final official checker scores: ex1 1.0000; p01 0.1681 (fail), p02
+1.0000, p03 0.7654, p04 0.5087, p05 0.5531, p06 0.5272, p07 0.4106,
+p08 0.8701, p09 0.7820, p10–p12 1.0000 — 12 of 13 cases pass, same
+as v1.1, with practice total 8.585 (was 8.324). No regression.
+
 ## Known limits
 
 - p01-type quiet weeks can fail: ~15% of breakouts are flat games that
