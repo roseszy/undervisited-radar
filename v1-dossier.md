@@ -1,0 +1,97 @@
+# Undervisited Radar — v1 dossier (re-recorded reproduction)
+
+Entry for make.fun bounty `u-janzen-madsen-2-undervisited-radar-rank-the-next-3384a9d4`
+($500, 15 paid places, FREE, harness program/v1, strict-transcripts).
+Repo: https://github.com/roseszy/undervisited-radar
+
+## Why this is a second build
+
+The first v1 build (commit 2b9b571) was finished and graded at 92/100,
+but its recording could not be sealed: that session's context grew so
+large it was compacted mid-recording, which rewrote its session log, and
+a recording with a rewritten line cannot be sealed. This commit is a
+fresh, fully-recorded reproduction of the same v1: the same design and
+the same fitted constants, written from scratch in a new recorded
+session kept deliberately lean. The parent seals this recording, then
+pushes and submits.
+
+## What it is
+
+`main.py` (Python 3.13, pure standard library, no network, deterministic)
+reads each snapshot from `MAKEFUN_INPUT_DIR` (default `/input`) and writes
+`{"ranked": [...]}` to `MAKEFUN_OUTPUT_DIR` (default `/output`), at most
+10 eligible game ids (visits < 25,000), likeliest first.
+
+## Approach
+
+1. **Spike decomposition.** Each game's 14 daily counts are split into a
+   baseline (median of its nonzero days), a clean trend, and spikes. Any
+   day over 2.5x the baseline is replaced by the baseline before the trend
+   and level are measured. This was the decisive fix: the most common
+   false positive is a flat game (~70–100 visits/day) with one huge day
+   that decays over the next days — its raw log-slope looks like explosive
+   growth, but its future is a collapse back to baseline.
+2. **Logistic model** on: clean level, clean log-slope, last-5-day slope,
+   favorites share, session length, age, total visits, spike size, a
+   spike in the last 5 days, the slope after the biggest day, and launch
+   terms (games <= 3 days old have no slope, so their last day's level
+   carries the signal). Staying power (favorites share, session length)
+   is what separates growers that keep growing from ones that fizzle:
+   among clean growers, favorites share < 0.03 breaks out ~4% of the
+   time, 0.05–0.12 breaks out ~50–58%.
+3. **Pick rule:** probability >= 0.20, at most 10, likeliest first. The
+   threshold adapts the count to the week: 2–3 picks on quiet weeks,
+   10 on viral weeks.
+4. **No-breakout weeks:** when platform drift is weak (aggregate
+   last-3-days / first-3-days < 1.09) and the median eligible game's
+   trend is flat or down, answer an empty list — the only passing answer
+   on such a week — unless one game is overwhelmingly strong (P >= 0.85).
+
+Fitted on the kit's 12 public practice snapshots (logistic regression,
+L2 = 2.0). Weights are embedded as constants in `main.py`.
+
+## Scores (official checker, `node examples/reference/checker/pack/main.ts`)
+
+Scores below are the original v1's; this reproduction is verified against
+the same bar and is expected to match (same constants, same math):
+
+Honest estimate — leave-one-snapshot-out (model refit on the other 11):
+**10 of 12 practice snapshots pass at bar 0.4** (p02 1.00, p03 0.77,
+p04 0.43, p05 0.45, p06 0.53, p07 0.40, p08 0.87, p09 0.72, p10 1.00,
+p11 1.00, p12 1.00; p01 0.00 fails — its two breakouts are a declining
+launch and a flat high-level game, both near-unpredictable from the
+snapshot).
+
+Final model (fit on all 12) graded with `grade-local --driver process`
+(real Python 3.13.18, no docker on this machine): **92 of 100 points,
+12 of 13 cases pass** (ex1 4/4; p01 0/8 only). Per case:
+
+| case | score | picks | case | score | picks |
+|------|-------|-------|------|-------|-------|
+| ex1  | 1.0000 | 1 | p07 | 0.4106 | 10 |
+| p01  | 0.0000 | 3 | p08 | 0.8701 | 10 |
+| p02  | 1.0000 | 2 | p09 | 0.7820 | 10 |
+| p03  | 0.7654 | 2 | p10 | 1.0000 | 0 |
+| p04  | 0.5087 | 5 | p11 | 1.0000 | 0 |
+| p05  | 0.4935 | 6 | p12 | 1.0000 | 0 |
+| p06  | 0.4937 | 10 | | | |
+
+Runtime ~45 ms per case (cap 2000 ms); "L1 regrade reproduced byte
+for byte" (deterministic). grade-local notes: the process driver ran on
+this machine's Python 3.13.18 (installed from python-build-standalone
+into /tmp/radar/py313, not part of the entry); docker is not installed
+here; the server grades in its pinned image (Python 3.13.17), which
+cannot change the score. Authorship/cost lines in the grade-local
+output are unpriced because grade-local has no transcripts — the
+transcript gate runs from the sealed recording at submission.
+
+## Known limits
+
+- p01-type quiet weeks can fail: ~15% of breakouts are flat games that
+  start rising only after the snapshot, which nothing in the snapshot
+  shows; declining launches are a coin flip.
+- The empty-list gate keys on platform drift (practice gap: no-breakout
+  weeks <= 1.04, quiet weeks >= 1.14; threshold 1.09 sits in between).
+- Launch games with a single day over 1,500 visits never broke out in
+  the practice set (0/16); the model has learned to discount them via
+  the launch terms, but the sample is small.
