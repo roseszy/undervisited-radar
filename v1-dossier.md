@@ -119,3 +119,46 @@ as v1.1, with practice total 8.585 (was 8.324). No regression.
 - Launch games with a single day over 1,500 visits never broke out in
   the practice set (0/16); the model has learned to discount them via
   the launch terms, but the sample is small.
+
+## v2 (5 Dec 2026, after round 1: rank 4,210/6,338, score 92)
+
+Changes from v1.2, each validated before adoption:
+
+- Five new features: projection gap (cleaned level grown at the capped
+  cleaned trend for 30 days, plus visits, vs the 100,000 target; the
+  strongest single feature, AUC 0.87 on practice), peak recency
+  (-log1p days since the biggest day), and three launch terms
+  (launch x log level, launch x log session, launch x first-to-last-day
+  ramp). Launches aged <= 3 days at level >= 500 broke out 9/83 (11%)
+  vs a 2.9% eligible base rate, and v1.2 ranked several viral-week
+  launch breakouts 27th-40th.
+- Refit with L2 = 8.0 (was 2.0), chosen by leave-one-snapshot-out
+  validation: LOCO practice total 8.239 vs 7.790 for the v1.2 recipe,
+  same 10/12 passes. In-sample practice total is 8.372 (11/13 with the
+  brief's example) vs v1.2's 8.585 (12/13): v1.2's edge is in-sample
+  fit on p07 (0.411 vs 0.338); out-of-sample the order reverses.
+  p01 still fails under every variant tried: its second breakout
+  (level 954, trend -0.117, age 3) ranks ~36th and looks like a
+  late riser the snapshot cannot show.
+- Viral weeks (drift > 1.60 or typical trend > 0.012) now fill all
+  ten slots: with 11-18 breakouts every slot earns, and the P >= 0.20
+  cutoff can leave slots empty when probabilities run conservative.
+- No-breakout detection is now one discriminant,
+  2.2*log(drift) + 55*typical trend < -0.35 (practice none weeks
+  <= -0.71, coldest quiet week -0.10), replacing drift < 1.09 and
+  trend < -0.002, whose trend leg was nearly non-binding.
+- Rejected after testing: filling ten slots in every week and
+  expected-points list-length optimisation (both lose: wrong picks
+  past the breakout count dilute the denominator, and probabilities
+  are not calibrated enough for the optimiser), kind-based fixed list
+  lengths, week-kind features inside the game model (better log-loss,
+  worse picks), and kind-specific cutoffs.
+
+Simulation check: a generator fitted to the practice snapshots
+(archetypes, staying power, week-kind drift, rejection-sampled
+breakout counts; 250 weeks per kind) puts v2 at ~58.0 expected points
+of 100 vs ~57.0 for v1.2, with the viral fill the largest single gain
+and no false-empty answers on simulated breakout weeks beyond v1.2's
+rate. The simulator is approximate (its week-kind separation is weaker
+than the practice snapshots'), so it was used only to compare policies,
+not to estimate absolute scores. Runtime ~7 ms per snapshot.

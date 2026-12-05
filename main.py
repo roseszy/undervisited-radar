@@ -16,23 +16,33 @@ How it decides, in three moves:
    day that fades within days is the classic trap: its raw growth curve
    looks explosive while its future is a collapse back to the baseline,
    so the trend and the level are measured on the cleaned series only.
-2. Weigh staying power. A logistic model scores each eligible game
-   (visits < 25,000) on its cleaned level and trend, its last-five-days
-   trend, its share of visits that became favorites, its session length,
-   its age, its total visits, how big its spike was, whether a spike fell
-   in the last five days, how fast it fell after its biggest day, and
-   launch terms for games three days old or younger (no trend yet, so the
-   last day's level carries the signal). Favorites share and session
-   length are the staying-power signals: among steady growers, a low
-   favorites share almost never breaks out while a mid-range one breaks
-   out about half the time.
-3. Know when to say nothing. If the whole platform barely drifts up and
-   the typical eligible game's trend is flat or falling, the week is most
-   likely a no-breakout week, where any pick scores zero — so the answer
-   is the empty list, unless one game looks overwhelmingly strong.
+2. Weigh staying power, and measure the gap. A logistic model scores
+   each eligible game (visits < 25,000) on its cleaned level and trend,
+   its last-five-days trend, its share of visits that became favorites,
+   its session length, its age, its total visits, how big its spike was,
+   whether a spike fell in the last five days, how fast it fell after
+   its biggest day, and launch terms for games three days old or younger
+   (no trend yet, so the level and the ramp between its first days carry
+   the signal). Favorites share and session length are the staying-power
+   signals: among steady growers, a low favorites share almost never
+   breaks out while a mid-range one breaks out about half the time. Two
+   features look straight at the finish line: the projection gap (the
+   cleaned level grown at the cleaned trend for 30 days, plus visits so
+   far, against the 100,000 target) and how recently the biggest day
+   fell, since a breakout's peak is usually still warm.
+3. Know when to say nothing, and when to fill the list. A week where
+   nothing breaks out scores only the empty list, so platform drift and
+   the typical eligible game's trend are combined into one discriminant:
+   when both say the platform is cold, the answer is empty unless one
+   game looks overwhelmingly strong. At the other end, a viral week
+   holds more breakouts than the list can name, so when drift or the
+   typical trend runs hot the list is filled to ten; in between, only
+   games past a probability cutoff are named, because every wrong pick
+   beyond the number of breakouts dilutes the score.
 
 The weights below were fitted on the kit's 12 public practice snapshots
-(logistic regression, L2 = 2.0); see v1-dossier.md for the scores.
+(logistic regression, L2 = 8.0, chosen by leave-one-snapshot-out
+validation); see v1-dossier.md for the scores.
 """
 
 import json
@@ -44,29 +54,36 @@ import os
 # per feature; CENTER and SCALE are the training mean and standard
 # deviation each feature is standardised with.
 MODEL = {
-    "intercept": -4.141333,
+    "intercept": -5.376359,
     "weights": [
-        0.613984,  # log level (cleaned, last 3 days)
-        0.807792,  # clean log-slope
-        -0.254997,  # clean log-slope, last 5 days
-        0.245462,  # favorites share
-        0.27675,  # log session length
-        -0.240722,  # log age
-        0.264083,  # log total visits
-        -0.123325,  # log spike size
-        0.364853,  # spike in the last 5 days
-        0.406993,  # slope after the biggest day
-        -0.025907,  # is a launch (age <= 3 days)
-        0.063021,  # launch x log last-day visits
-        0.076483,  # launch x favorites share x 10
+        0.658223,  # log level (cleaned, last 3 days)
+        0.685989,  # clean log-slope
+        -0.477984,  # clean log-slope, last 5 days
+        0.278914,  # favorites share
+        0.460836,  # log session length
+        -0.254628,  # log age
+        0.21502,  # log total visits
+        -0.154414,  # log spike size
+        0.344728,  # spike in the last 5 days
+        0.529355,  # slope after the biggest day
+        -0.080509,  # is a launch (age <= 3 days)
+        -0.046629,  # launch x log last-day visits
+        0.06466,  # launch x favorites share x 10
+        0.64811,  # log projection gap vs 100,000
+        0.316828,  # peak recency, -log1p(days since biggest day)
+        -0.035515,  # launch x log level
+        0.203477,  # launch x log session length
+        -0.036671,  # launch x ramp (first day to last day)
     ],
     "center": [
         4.536107, 0.002202, -0.007605, 0.052467, 2.454576, 3.572775,
         8.059432, 0.67794, 0.138065, -0.07781, 0.095484, 0.551015, 0.050801,
+        -2.398404, -1.494044, 0.546451, 0.231564, 0.000945,
     ],
     "scale": [
         1.506718, 0.055242, 0.087577, 0.029847, 0.610916, 1.581743,
         1.316321, 0.802604, 0.344968, 0.144306, 0.293882, 1.726924, 0.186217,
+        1.359594, 0.949361, 1.71371, 0.73945, 0.05814,
     ],
 }
 
@@ -80,9 +97,12 @@ RESCUE_TREND = 0.05   # growing at least this fast, and with P >= RESCUE_AT
 RESCUE_AT = 0.10      # earns a pick below PICK_AT: p01's flat high-level
 # breakout (level 1588/day, trend +0.069, P 0.158) is exactly this shape,
 # and no other practice case gains or loses a pick from it
-DRIFT_BELOW = 1.09   # platform drift under this hints at a no-breakout week
-TREND_BELOW = -0.002  # typical eligible trend under this confirms it
+NONE_SCORE_BELOW = -0.35  # 2.2*log(drift) + 55*typical trend under this
+# is a no-breakout week: the practice none weeks score -0.71 or lower,
+# the coldest quiet week -0.10, so the line sits between with margin
 STRONG_ENOUGH = 0.85  # ...unless one game is at least this strong
+VIRAL_DRIFT = 1.60   # drift over this, or typical trend over VIRAL_TREND,
+VIRAL_TREND = 0.012  # is a viral week (11+ breakouts): fill all ten slots
 SPIKE_OVER = 2.5     # a day counts as a spike above this multiple of baseline
 
 
@@ -121,7 +141,7 @@ def log_trend(days):
 
 
 def describe(game):
-    """Turn one game's record into the thirteen model features, in order."""
+    """Turn one game's record into the eighteen model features, in order."""
     days = list(game.get("daily_visits") or [])
     nonzero = [v for v in days if v > 0]
     history = len(nonzero)
@@ -157,12 +177,35 @@ def describe(game):
     is_launch = 1.0 if age <= 3 else 0.0
     last_day = days[-1] if days else 0
 
+    # Projection gap: grow the cleaned level at the cleaned trend
+    # (capped, so one hot week cannot promise the moon) for 30 days and
+    # set visits plus that projection against the 100,000 target.
+    capped = max(-0.1, min(0.20, trend))
+    if abs(capped) < 1e-9:
+        projected = level * 30.0
+    else:
+        projected = (level * math.exp(capped)
+                     * (math.exp(30.0 * capped) - 1.0)
+                     / (math.exp(capped) - 1.0))
+    gap = math.log((visits + projected) / 100000.0)
+
+    # A launch has no trend to measure, but its ramp from first day to
+    # last day still says whether it is catching on.
+    if history >= 2:
+        ramp = (math.log(max(1.0, nonzero[-1]) / max(1.0, nonzero[0]))
+                / (history - 1))
+        ramp = max(-0.5, min(1.0, ramp))
+    else:
+        ramp = 0.0
+
+    log_level = math.log(max(1.0, level))
+    log_session = math.log(max(1.0, min(session, 30.0)))
     return [
-        math.log(max(1.0, level)),
+        log_level,
         trend,
         log_trend(cleaned[-5:]),
         favorites_share,
-        math.log(max(1.0, min(session, 30.0))),
+        log_session,
         math.log(max(1, age)),
         math.log(max(1, visits)),
         math.log(max(1.0, spike_size)),
@@ -171,6 +214,11 @@ def describe(game):
         is_launch,
         is_launch * math.log(max(1.0, last_day)),
         is_launch * favorites_share * 10.0,
+        gap,
+        -math.log1p(len(days) - 1 - peak_at),
+        is_launch * log_level,
+        is_launch * log_session,
+        is_launch * ramp,
     ]
 
 
@@ -216,9 +264,15 @@ def shortlist(snapshot):
 
     typical_trend = midpoint(trends)
     best_chance = ranked[0][0] if ranked else 0.0
-    if (drift < DRIFT_BELOW and typical_trend < TREND_BELOW
-            and best_chance < STRONG_ENOUGH):
+    cold = 2.2 * math.log(max(drift, 0.2)) + 55.0 * typical_trend
+    if cold < NONE_SCORE_BELOW and best_chance < STRONG_ENOUGH:
         return []  # a week where nothing breaks out: only [] passes
+
+    if drift > VIRAL_DRIFT or typical_trend > VIRAL_TREND:
+        # A viral week holds more breakouts than the list can name, so
+        # every slot is worth filling with the likeliest games left.
+        return [gid for chance, gid, level, trend in ranked
+                if gid not in guarded][:KEEP_AT_MOST]
 
     return [gid for chance, gid, level, trend in ranked
             if (chance >= PICK_AT
